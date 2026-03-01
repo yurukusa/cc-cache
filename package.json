@@ -1,0 +1,26 @@
+{
+  "name": "cc-cache",
+  "version": "1.0.0",
+  "description": "How effective is Claude Code's prompt caching? Shows cache hit ratio and illustrative API cost savings.",
+  "type": "module",
+  "bin": {
+    "cc-cache": "./cli.mjs"
+  },
+  "scripts": {
+    "start": "node cli.mjs"
+  },
+  "keywords": [
+    "claude",
+    "claude-code",
+    "ai",
+    "developer-tools",
+    "analytics",
+    "caching",
+    "cost"
+  ],
+  "author": "yurukusa",
+  "license": "MIT",
+  "engines": {
+    "node": ">=18"
+  }
+}

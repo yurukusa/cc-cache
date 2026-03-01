@@ -1,0 +1,320 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>cc-cache — Claude Code cache efficiency</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    background: #0d1117;
+    color: #c9d1d9;
+    font-family: 'SF Mono', 'Consolas', 'Cascadia Code', monospace;
+    min-height: 100vh;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    padding: 40px 20px;
+  }
+  h1 { font-size: 1.5rem; color: #56d364; margin-bottom: 6px; }
+  .subtitle { color: #8b949e; font-size: 0.875rem; margin-bottom: 32px; }
+
+  .drop-zone {
+    border: 2px dashed #30363d;
+    border-radius: 12px;
+    padding: 48px 64px;
+    text-align: center;
+    cursor: pointer;
+    transition: all 0.2s;
+    max-width: 480px;
+    width: 100%;
+    margin-bottom: 32px;
+  }
+  .drop-zone:hover, .drop-zone.drag-over { border-color: #56d364; background: rgba(86,211,100,0.05); }
+  .drop-text { color: #8b949e; font-size: 0.875rem; line-height: 1.6; }
+  .drop-text strong { color: #c9d1d9; }
+  #file-input { display: none; }
+
+  .progress { display: none; max-width: 480px; width: 100%; text-align: center; margin-bottom: 24px; }
+  .progress.visible { display: block; }
+  .progress-bar-track { height: 6px; background: #21262d; border-radius: 3px; overflow: hidden; margin: 12px 0; }
+  .progress-bar-fill { height: 100%; background: #56d364; border-radius: 3px; transition: width 0.1s; }
+  .progress-label { color: #8b949e; font-size: 0.78rem; }
+
+  .result { display: none; max-width: 620px; width: 100%; }
+  .result.visible { display: block; }
+  .card { background: #161b22; border: 1px solid #30363d; border-radius: 8px; padding: 20px; margin-bottom: 16px; }
+  .card-title { color: #8b949e; font-size: 0.75rem; text-transform: uppercase; letter-spacing: 1px; margin-bottom: 16px; }
+
+  .stats-grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 16px; margin-bottom: 16px; }
+  @media (min-width: 500px) { .stats-grid { grid-template-columns: repeat(4, 1fr); } }
+  .stat-item { text-align: center; }
+  .stat-val { font-size: 1.3rem; color: #56d364; font-weight: 700; }
+  .stat-lbl { font-size: 0.7rem; color: #8b949e; margin-top: 2px; }
+
+  .token-breakdown { font-size: 0.8rem; margin-bottom: 16px; }
+  .token-row { display: flex; justify-content: space-between; padding: 4px 0; border-bottom: 1px solid #21262d; }
+  .token-row:last-child { border-bottom: none; }
+  .token-label { color: #8b949e; }
+  .token-val { color: #c9d1d9; }
+  .token-pct { color: #56d364; width: 50px; text-align: right; }
+
+  .hit-ratio-section { text-align: center; padding: 16px; background: rgba(86,211,100,0.08); border: 1px solid rgba(86,211,100,0.25); border-radius: 6px; margin-bottom: 16px; }
+  .hit-ratio-num { font-size: 2.5rem; color: #56d364; font-weight: 700; }
+  .hit-ratio-label { color: #8b949e; font-size: 0.78rem; margin-top: 4px; }
+
+  .cost-section { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; text-align: center; }
+  .cost-item .cost-val { font-size: 1.1rem; font-weight: 700; }
+  .cost-item.saved .cost-val { color: #56d364; }
+  .cost-item .cost-lbl { font-size: 0.7rem; color: #8b949e; margin-top: 2px; }
+
+  .disclaimer { color: #8b949e; font-size: 0.72rem; text-align: center; margin-top: 12px; padding: 8px; background: #21262d; border-radius: 4px; }
+
+  .bar-chart { font-size: 0.78rem; }
+  .bar-row { display: flex; align-items: center; gap: 8px; margin-bottom: 6px; }
+  .bar-label { width: 72px; text-align: right; color: #8b949e; flex-shrink: 0; }
+  .bar-label-wide { width: 160px; text-align: right; color: #c9d1d9; flex-shrink: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .bar-track { flex: 1; height: 14px; background: #21262d; border-radius: 3px; overflow: hidden; }
+  .bar-fill { height: 100%; background: #56d364; border-radius: 3px; transition: width 0.5s ease; }
+  .bar-count { width: 56px; color: #8b949e; text-align: right; flex-shrink: 0; font-size: 0.72rem; }
+
+  .section-title { color: #8b949e; font-size: 0.72rem; text-transform: uppercase; letter-spacing: 1px; margin-bottom: 10px; margin-top: 16px; }
+  .section-title:first-child { margin-top: 0; }
+
+  .reset-btn { margin-top: 16px; background: none; border: 1px solid #30363d; color: #8b949e; padding: 8px 16px; border-radius: 6px; cursor: pointer; font-family: inherit; font-size: 0.8rem; display: block; width: 100%; transition: all 0.2s; }
+  .reset-btn:hover { border-color: #56d364; color: #56d364; }
+  .footer { color: #8b949e; font-size: 0.75rem; text-align: center; margin-top: 12px; }
+  .footer a { color: #56d364; text-decoration: none; }
+  .footer a:hover { text-decoration: underline; }
+</style>
+</head>
+<body>
+<h1>🗃️ cc-cache</h1>
+<p class="subtitle">How effective is Claude Code's prompt caching?</p>
+
+<div class="drop-zone" id="drop-zone">
+  <div style="font-size:2.5rem;margin-bottom:12px;">📁</div>
+  <div class="drop-text">
+    <strong>Drop your ~/.claude folder here</strong><br>
+    or click to select<br><br>
+    Reads session files to extract token usage.<br>
+    Nothing is uploaded. May take 1–2 minutes for large histories.
+  </div>
+  <input type="file" id="file-input" webkitdirectory multiple accept=".jsonl">
+</div>
+
+<div class="progress" id="progress">
+  <div class="progress-label" id="progress-label">Processing sessions...</div>
+  <div class="progress-bar-track"><div class="progress-bar-fill" id="progress-fill" style="width:0%"></div></div>
+</div>
+
+<div class="result" id="result">
+  <div class="card">
+    <div class="card-title">Token Summary</div>
+    <div class="token-breakdown" id="token-breakdown"></div>
+    <div class="hit-ratio-section">
+      <div class="hit-ratio-num" id="hit-ratio">—%</div>
+      <div class="hit-ratio-label">cache hit ratio</div>
+    </div>
+  </div>
+
+  <div class="card">
+    <div class="card-title">Illustrative API Cost Savings</div>
+    <div class="cost-section">
+      <div class="cost-item"><div class="cost-val" id="cost-no">—</div><div class="cost-lbl">without cache</div></div>
+      <div class="cost-item"><div class="cost-val" id="cost-with">—</div><div class="cost-lbl">with cache</div></div>
+      <div class="cost-item saved"><div class="cost-val" id="cost-saved">—</div><div class="cost-lbl">saved (—%)</div></div>
+    </div>
+    <div class="disclaimer">ⓘ Claude Max plan is flat-rate. Costs above are illustrative API equivalents based on Opus pricing.</div>
+  </div>
+
+  <div class="card">
+    <div class="section-title">Monthly cache efficiency</div>
+    <div class="bar-chart" id="month-chart"></div>
+    <div class="section-title">By project (top 8)</div>
+    <div class="bar-chart" id="proj-chart"></div>
+  </div>
+
+  <button class="reset-btn" id="reset-btn">← Analyze another folder</button>
+</div>
+
+<div class="footer">
+  <a href="https://github.com/yurukusa/cc-cache" target="_blank">cc-cache</a> ·
+  Part of <a href="https://yurukusa.github.io/cc-toolkit/" target="_blank">cc-toolkit</a> · 53 free tools for Claude Code
+</div>
+
+<script>
+const dropZone = document.getElementById('drop-zone');
+const fileInput = document.getElementById('file-input');
+const resultEl = document.getElementById('result');
+const progressEl = document.getElementById('progress');
+const progressFill = document.getElementById('progress-fill');
+const progressLabel = document.getElementById('progress-label');
+const resetBtn = document.getElementById('reset-btn');
+
+dropZone.addEventListener('click', () => fileInput.click());
+dropZone.addEventListener('dragover', e => { e.preventDefault(); dropZone.classList.add('drag-over'); });
+dropZone.addEventListener('dragleave', () => dropZone.classList.remove('drag-over'));
+dropZone.addEventListener('drop', e => { e.preventDefault(); dropZone.classList.remove('drag-over'); processFiles(e.dataTransfer.files); });
+fileInput.addEventListener('change', () => processFiles(fileInput.files));
+resetBtn.addEventListener('click', () => { resultEl.classList.remove('visible'); progressEl.classList.remove('visible'); dropZone.style.display = ''; fileInput.value = ''; });
+
+// Claude API pricing (Opus, illustrative)
+const PRICE = { input: 15.00, output: 75.00, cacheWrite: 18.75, cacheRead: 1.50 };
+
+function calcCost(inp, cw, cr, out) {
+  return (inp * PRICE.input + cw * PRICE.cacheWrite + cr * PRICE.cacheRead + out * PRICE.output) / 1e6;
+}
+function calcCostNoCache(inp, cw, cr, out) {
+  return ((inp + cw + cr) * PRICE.input + out * PRICE.output) / 1e6;
+}
+
+function humanCost(usd) {
+  if (usd >= 1000) return '$' + (usd / 1000).toFixed(1) + 'K';
+  if (usd >= 1)    return '$' + usd.toFixed(0);
+  return '$' + usd.toFixed(2);
+}
+
+function humanTok(n) {
+  if (n >= 1e12) return (n / 1e12).toFixed(1) + 'T';
+  if (n >= 1e9)  return (n / 1e9).toFixed(1) + 'B';
+  if (n >= 1e6)  return (n / 1e6).toFixed(1) + 'M';
+  if (n >= 1e3)  return (n / 1e3).toFixed(1) + 'K';
+  return n.toString();
+}
+
+function projectName(webkitPath) {
+  const parts = webkitPath.split('/');
+  const projIdx = parts.indexOf('projects');
+  if (projIdx >= 0 && parts[projIdx + 1]) {
+    const dir = parts[projIdx + 1];
+    const stripped = dir.replace(/^-home-[^-]+/, '').replace(/^-/, '');
+    return stripped || '~/ (home)';
+  }
+  return 'unknown';
+}
+
+function getMonth(file) {
+  const d = new Date(file.lastModified);
+  return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}`;
+}
+
+async function parseFile(file) {
+  const text = await file.text();
+  const lines = text.split('\n');
+  let inp = 0, cw = 0, cr = 0, out = 0;
+  for (const line of lines) {
+    if (!line.includes('"input_tokens"')) continue;
+    const mInput  = line.match(/"input_tokens":(\d+)/);
+    const mCw     = line.match(/"cache_creation_input_tokens":(\d+)/);
+    const mCr     = line.match(/"cache_read_input_tokens":(\d+)/);
+    const mOut    = line.match(/"output_tokens":(\d+)/);
+    if (!mInput) continue;
+    inp += parseInt(mInput[1], 10);
+    if (mCw)  cw  += parseInt(mCw[1],  10);
+    if (mCr)  cr  += parseInt(mCr[1],  10);
+    if (mOut) out += parseInt(mOut[1], 10);
+  }
+  return { inp, cw, cr, out };
+}
+
+async function processFiles(files) {
+  const jsonlFiles = Array.from(files).filter(f => {
+    const p = f.webkitRelativePath || f.name;
+    return p.endsWith('.jsonl') && !p.includes('/subagents/');
+  });
+  if (!jsonlFiles.length) { alert('No session files found.'); return; }
+
+  dropZone.style.display = 'none';
+  progressEl.classList.add('visible');
+
+  let totalInp = 0, totalCw = 0, totalCr = 0, totalOut = 0;
+  const byMonth = {}, byProj = {};
+
+  for (let i = 0; i < jsonlFiles.length; i++) {
+    const f = jsonlFiles[i];
+    progressLabel.textContent = `Processing ${i + 1} / ${jsonlFiles.length}...`;
+    progressFill.style.width = ((i + 1) / jsonlFiles.length * 100) + '%';
+
+    let data;
+    try { data = await parseFile(f); } catch { continue; }
+
+    totalInp += data.inp;
+    totalCw  += data.cw;
+    totalCr  += data.cr;
+    totalOut += data.out;
+
+    const month = getMonth(f);
+    if (!byMonth[month]) byMonth[month] = { inp:0, cw:0, cr:0, out:0 };
+    byMonth[month].inp += data.inp;
+    byMonth[month].cw  += data.cw;
+    byMonth[month].cr  += data.cr;
+    byMonth[month].out += data.out;
+
+    const proj = projectName(f.webkitRelativePath || f.name);
+    if (!byProj[proj]) byProj[proj] = { inp:0, cw:0, cr:0, out:0 };
+    byProj[proj].inp += data.inp;
+    byProj[proj].cw  += data.cw;
+    byProj[proj].cr  += data.cr;
+    byProj[proj].out += data.out;
+
+    // Yield to UI thread periodically
+    if (i % 10 === 0) await new Promise(r => setTimeout(r, 0));
+  }
+
+  progressEl.classList.remove('visible');
+
+  const totalAllInput = totalInp + totalCw + totalCr;
+  const totalAll = totalAllInput + totalOut;
+  const hitRatio = totalAllInput > 0 ? (totalCr / totalAllInput * 100) : 0;
+  const costWith = calcCost(totalInp, totalCw, totalCr, totalOut);
+  const costNo   = calcCostNoCache(totalInp, totalCw, totalCr, totalOut);
+  const saved    = costNo - costWith;
+  const savedPct = costNo > 0 ? (saved / costNo * 100) : 0;
+
+  // Token breakdown table
+  document.getElementById('token-breakdown').innerHTML = `
+    <div class="token-row"><span class="token-label">Input (fresh)</span><span class="token-val">${humanTok(totalInp)}</span><span class="token-pct">${(totalInp/totalAll*100).toFixed(1)}%</span></div>
+    <div class="token-row"><span class="token-label">Cache write</span><span class="token-val">${humanTok(totalCw)}</span><span class="token-pct">${(totalCw/totalAll*100).toFixed(1)}%</span></div>
+    <div class="token-row"><span class="token-label">Cache read</span><span class="token-val">${humanTok(totalCr)}</span><span class="token-pct">${(totalCr/totalAll*100).toFixed(1)}%</span></div>
+    <div class="token-row"><span class="token-label">Output</span><span class="token-val">${humanTok(totalOut)}</span><span class="token-pct">${(totalOut/totalAll*100).toFixed(1)}%</span></div>
+  `;
+
+  document.getElementById('hit-ratio').textContent = hitRatio.toFixed(1) + '%';
+  document.getElementById('cost-no').textContent   = humanCost(costNo);
+  document.getElementById('cost-with').textContent = humanCost(costWith);
+  document.getElementById('cost-saved').textContent = humanCost(saved);
+  document.querySelector('.cost-item.saved .cost-lbl').textContent = `saved (${savedPct.toFixed(0)}%)`;
+
+  function hitPct(d) {
+    const tot = d.inp + d.cw + d.cr;
+    return tot > 0 ? (d.cr / tot * 100) : 0;
+  }
+
+  // Monthly chart
+  const months = Object.entries(byMonth).sort((a,b) => a[0].localeCompare(b[0])).slice(-12);
+  document.getElementById('month-chart').innerHTML = months.map(([m, d]) => {
+    const pct = hitPct(d);
+    return `<div class="bar-row">
+      <div class="bar-label">${m}</div>
+      <div class="bar-track"><div class="bar-fill" style="width:${pct.toFixed(1)}%"></div></div>
+      <div class="bar-count">${pct.toFixed(1)}%</div>
+    </div>`;
+  }).join('');
+
+  // Project chart
+  const projs = Object.entries(byProj).sort((a,b) => (b[1].inp+b[1].cw+b[1].cr) - (a[1].inp+a[1].cw+a[1].cr)).slice(0, 8);
+  document.getElementById('proj-chart').innerHTML = projs.map(([name, d]) => {
+    const pct = hitPct(d);
+    return `<div class="bar-row">
+      <div class="bar-label-wide">${name}</div>
+      <div class="bar-track"><div class="bar-fill" style="width:${pct.toFixed(1)}%"></div></div>
+      <div class="bar-count">${pct.toFixed(1)}%</div>
+    </div>`;
+  }).join('');
+
+  resultEl.classList.add('visible');
+}
+</script>
+</body>
+</html>
