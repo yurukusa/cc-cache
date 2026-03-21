@@ -1,5 +1,5 @@
 {
-  "name": "cc-cache",
+  "name": "@yurukusa/cc-cache",
   "version": "1.0.0",
   "description": "How effective is Claude Code's prompt caching? Shows cache hit ratio and illustrative API cost savings.",
   "type": "module",
